@@ -52,3 +52,13 @@ The script then repeats both modes with a warmed query condition cache. Both mod
 | `query-log.tsv`, `summary.json`, `checks.txt` | Per-query measurements, summary, and verification |
 
 The object-storage credentials in the examples are local lab values. The Compose configuration publishes zero host ports.
+
+## Run the remaining chapter examples
+
+Keep the services running after the first script. Replace the example result directory with the one from your run.
+
+```bash
+python3 run_examples.py results/my-run/fixture.json
+```
+
+The script replays the first and second snapshots, compares two column projections, and loads the complete snapshot into a new `MergeTree` table. It runs the same day and month reports on both engines and checks the combined Iceberg and MergeTree report against the all-Iceberg result. The `results/examples-*/` directory contains the query log, result sets, and medians from five runs per engine and query.
