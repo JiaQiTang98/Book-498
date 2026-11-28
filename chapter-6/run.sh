@@ -70,6 +70,9 @@ common_settings=(
     --enable_filesystem_cache=0
     --use_iceberg_metadata_files_cache=0
     --input_format_parquet_filter_push_down=0
+    --input_format_parquet_bloom_filter_push_down=0
+    --input_format_parquet_dictionary_filter_push_down=0
+    --input_format_parquet_page_filter_push_down=0
 )
 
 client "${common_settings[@]}" --use_query_condition_cache=0 --query "
@@ -78,6 +81,8 @@ client "${common_settings[@]}" --use_query_condition_cache=0 --query "
     WHERE name IN (
         'iceberg_snapshot_id', 'log_queries', 'log_query_settings', 'max_threads', 'use_query_cache',
         'enable_filesystem_cache', 'use_iceberg_metadata_files_cache', 'input_format_parquet_filter_push_down',
+        'input_format_parquet_bloom_filter_push_down', 'input_format_parquet_dictionary_filter_push_down',
+        'input_format_parquet_page_filter_push_down',
         'use_iceberg_partition_pruning', 'use_query_condition_cache'
     )
     ORDER BY name

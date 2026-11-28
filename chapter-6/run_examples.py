@@ -25,6 +25,15 @@ COMMON = {
 DAY = {"start": "2013-07-15", "end": "2013-07-16"}
 MONTH = {"start": "2013-07-01", "end": "2013-08-01"}
 LAKE = {"db": "lake", "relation": "analytics.hits"}
+CUTOFF = "2013-07-21"
+BOUNDARY_WINDOWS = {
+    "month": MONTH,
+    "before-cutoff": {"start": "2013-07-09", "end": "2013-07-10"},
+    "after-cutoff": {"start": "2013-07-29", "end": "2013-07-30"},
+    "ends-at-cutoff": {"start": "2013-07-15", "end": CUTOFF},
+    "starts-at-cutoff": {"start": CUTOFF, "end": "2013-07-22"},
+    "empty": {"start": "2013-07-15", "end": "2013-07-15"},
+}
 METRICS = ("query_duration_ms", "read_rows", "read_bytes", "object_storage_opened_objects", "s3_read_bytes")
 
 
@@ -110,10 +119,49 @@ def main(fixture_path):
                 benchmark_ids.setdefault((name, engine), []).append(query_id)
                 check(report(table, window, query_id=query_id) == baseline, f"Result drift in {query_id}")
 
-    hybrid = sql_file("10_hybrid_report.sql",
-                      parameters={**MONTH, "cutoff": "2013-07-21", "relation": relation}, settings=snapshot)
-    (out / "hybrid.tsv").write_text(hybrid)
-    check(hybrid == results["month"], "The hybrid report differs from the all-Iceberg report")
+    hybrid_windows = {}
+    for name, window in BOUNDARY_WINDOWS.items():
+        start, end = window["start"], window["end"]
+        expected_hits = sum(partition["rows"] for partition in fixture["partition_layout"]
+                            if start <= partition["event_date"] < end)
+        reference = results["month"] if name == "month" else report(LAKE, window)
+        hybrid = sql_file("10_hybrid_report.sql",
+                          parameters={**window, "cutoff": CUTOFF, "relation": relation}, settings=snapshot)
+        hybrid_rows = rows(hybrid)
+        hits = sum(int(row["hits"]) for row in hybrid_rows)
+        check(hybrid == reference, f"Hybrid report differs from the all-Iceberg report for {name}")
+        check(hits == expected_hits, f"Unexpected hit total for {name}: {hits}, expected {expected_hits}")
+        stem = "hybrid" if name == "month" else f"hybrid-{name}"
+        (out / f"{stem}.tsv").write_text(hybrid)
+        if name != "month":
+            (out / f"{stem}-iceberg.tsv").write_text(reference)
+        hybrid_windows[name] = {
+            **window,
+            "groups": len(hybrid_rows),
+            "hits": hits,
+            "sha256": hashlib.sha256(hybrid.encode()).hexdigest(),
+        }
+
+    bounds_settings = {
+        **snapshot,
+        "input_format_parquet_filter_push_down": 0,
+        "input_format_parquet_bloom_filter_push_down": 0,
+        "input_format_parquet_dictionary_filter_push_down": 0,
+        "input_format_parquet_page_filter_push_down": 0,
+    }
+    bounds_ids = {}
+    bounds_outputs = {}
+    for mode, enabled in (("off", 0), ("on", 1)):
+        bounds_ids[mode] = prefix + f"file-bounds-{mode}"
+        bounds_outputs[mode] = sql_file(
+            "11_file_bounds.sql",
+            settings={**bounds_settings, "use_iceberg_partition_pruning": enabled},
+            query_id=bounds_ids[mode],
+        )
+        (out / f"file-bounds-{mode}.tsv").write_text(bounds_outputs[mode])
+    check(bounds_outputs["off"] == bounds_outputs["on"], "File bounds changed the report")
+    check(rows(bounds_outputs["on"]) == [{"CounterID": "17", "hits": "9", "unique_users": "5"}],
+          "Unexpected result for CounterID 17")
 
     query("SYSTEM FLUSH LOGS")
     raw_log = sql_file("04_query_log.sql", parameters={"query_prefix": prefix})
@@ -132,6 +180,29 @@ def main(fixture_path):
         } for name in ("day", "month")
     }
     check(metrics(wide_id)["read_bytes"] > metrics(narrow_id)["read_bytes"], "Expected URL to increase query read bytes")
+    bounds_metrics = {}
+    for mode, query_id in bounds_ids.items():
+        record = logged[query_id]
+        expected_pruned = 0 if mode == "off" else fixture["total_files"] - 1
+        expected_opened = fixture["total_files"] - expected_pruned
+        check(record["snapshot_setting"] == s1 and record["query_condition_cache_setting"] == "0",
+              f"Unexpected snapshot or condition cache setting for {query_id}")
+        check(record["partition_pruning_setting"] == ("1" if mode == "on" else "0"),
+              f"Unexpected Iceberg pruning setting for {query_id}")
+        check(int(record["iceberg_partition_pruned_files"]) == 0
+              and int(record["iceberg_minmax_pruned_files"]) == expected_pruned
+              and int(record["iceberg_candidate_objects"]) == expected_opened
+              and int(record["object_storage_opened_objects"]) == expected_opened,
+              f"Unexpected file-bounds counters for {query_id}: {record}")
+        bounds_metrics[mode] = {
+            **metrics(query_id),
+            "iceberg_partition_pruned_files": int(record["iceberg_partition_pruned_files"]),
+            "iceberg_minmax_pruned_files": int(record["iceberg_minmax_pruned_files"]),
+            "iceberg_candidate_objects": int(record["iceberg_candidate_objects"]),
+        }
+    check(bounds_metrics["on"]["s3_read_bytes"] < bounds_metrics["off"]["s3_read_bytes"],
+          "Expected fewer S3 bytes with manifest bounds enabled")
+
     summary = {
         "snapshot_ids": [s0, s1],
         "snapshot_target_counts": totals,
@@ -140,13 +211,13 @@ def main(fixture_path):
                       "bytes_on_disk": int(rows(parts)[0]["bytes_on_disk"]), "insert": metrics(insert_id)},
         "repetitions_per_query": 5,
         "benchmark": median_metrics,
-        "hybrid": {"cutoff": "2013-07-21", "groups": len(rows(hybrid)),
-                   "hits": sum(int(row["hits"]) for row in rows(hybrid)),
-                   "sha256": hashlib.sha256(hybrid.encode()).hexdigest()},
+        "hybrid": {"cutoff": CUTOFF, **hybrid_windows["month"], "windows": hybrid_windows},
+        "file_bounds": bounds_metrics,
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(out.relative_to(ROOT))
-    print("PASS: snapshot replay, projection, both engine reports, and hybrid parity")
+    print(f"PASS: snapshot replay, projection, both engine reports, and {len(hybrid_windows)} hybrid windows")
+    print("PASS: file bounds skipped 11 of 12 data files with identical results")
     print(json.dumps(summary, indent=2))
 
 

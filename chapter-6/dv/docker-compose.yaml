@@ -1,0 +1,25 @@
+services:
+  writer:
+    image: book498-ch6-dv-writer:spark4.0.1-iceberg1.10.1
+    build: .
+    user: "0:0"
+    entrypoint: ["/opt/spark/bin/spark-submit"]
+    command: ["--master", "local[2]", "/lab/write_fixture.py"]
+    environment:
+      SPARK_LOCAL_HOSTNAME: localhost
+      SPARK_LOCAL_DIRS: /tmp
+    volumes:
+      - warehouse:/var/lib/clickhouse/user_files/iceberg-dv
+      - ./write_fixture.py:/lab/write_fixture.py:ro
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.10.12.13@sha256:15365147d687bb5682ea3d5d02d6c62a625c55846bc907900d255e7f491e6816
+    environment:
+      CLICKHOUSE_DO_NOT_CHOWN: "1"
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+      TZ: UTC
+    volumes:
+      - warehouse:/var/lib/clickhouse/user_files/iceberg-dv:ro
+
+volumes:
+  warehouse:
