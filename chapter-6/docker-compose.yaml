@@ -1,0 +1,43 @@
+name: book498-chapter6
+
+services:
+  storage:
+    image: clickhouse/minio-minio@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    command: ["server", "/data", "--address", ":9000"]
+    environment:
+      MINIO_ROOT_USER: ch6lab
+      MINIO_ROOT_PASSWORD: ch6-demo-minio-secret
+    volumes:
+      - storage:/data
+
+  catalog:
+    image: tabulario/iceberg-rest@sha256:3b7d31bdfec626b68e97531c9778a1b9119659e456fe28545a49f6aa6a9ce472
+    depends_on: [storage]
+    environment:
+      AWS_ACCESS_KEY_ID: ch6lab
+      AWS_SECRET_ACCESS_KEY: ch6-demo-minio-secret
+      AWS_REGION: us-east-1
+      CATALOG_WAREHOUSE: s3://chapter6/
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://storage:9000
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+      CATALOG_URI: jdbc:sqlite:/tmp/ch6-catalog.sqlite
+    volumes:
+      - catalog:/tmp
+
+  clickhouse:
+    image: clickhouse/clickhouse-server@sha256:a73b5c0fb6f88e02357aead0906ad53882b07e4d202327489798844ba745e64d
+    environment:
+      TZ: UTC
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+
+  writer:
+    build: .
+    profiles: [tools]
+
+volumes:
+  storage:
+  catalog:
+  clickhouse:
