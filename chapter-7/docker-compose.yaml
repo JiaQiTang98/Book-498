@@ -1,0 +1,31 @@
+name: book498-chapter7
+
+x-clickhouse: &clickhouse
+  image: clickhouse/clickhouse-server@sha256:a73b5c0fb6f88e02357aead0906ad53882b07e4d202327489798844ba745e64d
+  environment:
+    TZ: UTC
+    CLICKHOUSE_SKIP_USER_SETUP: "1"
+  cpus: 2
+  mem_limit: 3g
+  volumes:
+    - ./config/lab.xml:/etc/clickhouse-server/config.d/chapter7.xml:ro
+  healthcheck:
+    test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+
+services:
+  coordinator:
+    <<: *clickhouse
+    hostname: coordinator
+  shard1:
+    <<: *clickhouse
+    hostname: shard1
+  shard2:
+    <<: *clickhouse
+    hostname: shard2
+
+networks:
+  default:
+    internal: true

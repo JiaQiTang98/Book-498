@@ -1,0 +1,13 @@
+<clickhouse>
+    <remote_servers>
+        <chapter7_workers>
+            <shard><replica><host>shard1</host><port>9000</port></replica></shard>
+            <shard><replica><host>shard2</host><port>9000</port></replica></shard>
+        </chapter7_workers>
+        <chapter7_logs>
+            <shard><replica><host>coordinator</host><port>9000</port></replica></shard>
+            <shard><replica><host>shard1</host><port>9000</port></replica></shard>
+            <shard><replica><host>shard2</host><port>9000</port></replica></shard>
+        </chapter7_logs>
+    </remote_servers>
+</clickhouse>
