@@ -63,13 +63,13 @@ def main():
     for i, size in enumerate((2, 3)):
         groups = set(list(expected)[:size])
         a, b, c = rows("18", i), rows("22", i), rows("23", i)
-        require(len(a) == size and {row[0] for row in a} == groups, "A timing groups")
-        require(len(b) == len(c) == size * 5, "B/C request count")
+        require(len(a) == size and {row[0] for row in a} == groups, "7.18 timing groups")
+        require(len(b) == len(c) == size * 5, "7.22 and 7.23 request counts")
         for tag, count, ms, low, high in a:
-            require(count == "5" and low == high == str(expected[tag][0]), f"A rows for {tag}")
+            require(count == "5" and low == high == str(expected[tag][0]), f"7.18 rows for {tag}")
         for tag, qid, ms, read, skipped, candidates, opened, gets, s3_bytes, requested, hits in b:
             require((int(read), int(skipped), int(opened)) == expected[tag],
-                    f"B rows or objects for {tag} {qid}")
+                    f"7.22 rows or objects for {tag} {qid}")
             require(candidates == opened, f"candidate files for {qid}")
             require(requested == "0", f"7.15 session setting for {qid}. Check query settings logging.")
             if tag != "ch7-mt":

@@ -1,96 +1,123 @@
-# Chapter 7 · How to profile a query
+# Chapter 7 · How to Profile Your Query
 
 [中文版](README.zh.md)
 
-Why can a daily site report read fewer rows from Iceberg yet take longer than MergeTree? Use one Bash or Zsh terminal and Docker with Compose supporting `up --wait`. Start in the directory containing this README. The pinned images are ClickHouse 26.8.6.5 and MinIO. The first start may download images. No external data, catalog, previous chapter or locally installed ClickHouse is needed. No ports are published.
+In Chapter 6, MergeTree scanned 57,344 rows for a daily report in a median of 2 ms. Iceberg scanned just 50,000 rows and took 19 ms. Would combining small files help? We’ll start with the evidence from those queries.
 
-## 1. Small examples, Listings 7.1–7.13
+| Goal | Start here | What you need |
+| --- | --- | --- |
+| Investigate the 17 ms gap | [Five query pairs](evidence/ch6-runs.tsv) and the [first Iceberg timeline](evidence/ch6-timeline.tsv) | Just the saved files |
+| Practice tracing queries | [Listings 7.1–7.13](tools.md) | A shell and Docker |
+| Compare 25 small files with two larger files | Listing 7.14 below | A shell and Docker. You can skip the earlier examples. |
 
-Use [tools.md](tools.md) in one shell. Skip the first `cd chapter-7` if already here. Check the server version. After 7.7, paste 7.7a in the same shell. It reads the workers’ processor logs and excludes schema lookups. Match both worker IDs to the rows with `root = 0` in 7.7. Keep the cluster running for 7.14. To do only the daily report, skip straight to section 2.
+## Investigate the 17 ms gap
 
-**Optional shortcut.** Python 3.8+ and its standard library can run the small queries and checks.
+### Did counting visitors slow down the report?
+
+In the [five query pairs](evidence/ch6-runs.tsv), both queries count visits and distinct visitors for the same day. Group the rows by the table name at the end of the query ID. The `ms` column already uses milliseconds. Divide the times ending in `_us` by 1,000 to convert them to milliseconds.
+
+| Median of five runs | MergeTree | Iceberg |
+| --- | ---: | ---: |
+| Server time, `ms` | 2 ms | 19 ms |
+| Query analysis, `analysis_us` | 0.303 ms | 10.614 ms |
+| Total reader work, `readers_us` | 0.425 ms | 7.725 ms |
+| Total aggregation work, `agg_us` | 0.295 ms | 0.310 ms |
+
+Both queries sent 50,000 rows to aggregation and returned three sites. Aggregation took almost the same time. Query analysis alone differed by about 10 ms. Each row has its own median and processors can work concurrently, so keep these numbers separate.
+
+### Why did two data files take ten GETs?
+
+In the [first Iceberg timeline](evidence/ch6-timeline.tsv), `from_start_us` measures microseconds since the query began. The first data row in the five pairs gives the corresponding `q.query_id`.
+
+| Time from start | Logged event |
+| --- | --- |
+| 0.198 and 4.237 ms | Requested table details from the REST catalog, then logged the table location |
+| 6.698–12.337 ms | Fetched the table metadata JSON four times and the manifest list twice |
+| 13.499 and 13.679 ms | Fetched two manifests to locate the data files |
+| 16.131 and 17.357 ms | Logged downloads of two Parquet data files |
+
+Eight metadata downloads accounted for 29,089 bytes and two data files added 416,300 bytes. Together they match the 445,389 bytes in `s3_B`. Across five runs the first Parquet download appeared at a median of 15.913 ms. The timestamps identify the work that preceded the first download, but they can’t isolate network waits.
+
+**A separate test we ran.** In [six rounds on a copy of the Chapter 6 setup](evidence/ch6-cache.tsv), we held the snapshot fixed. Tags end in 0 for cache off and 1 for on. Skip warm-up round 0. The remaining six rounds alternate the order. Both settings opened two data files. With caching on, seven hits per query reduced GETs from ten to three and the median fell from 23 to 13 ms. This comparison has its own baseline. It can’t tell us how much of the original 17 ms went into metadata.
+
+## Practice tracing queries (7.1–7.13)
+
+Use one Bash or Zsh shell and Docker Compose with `up --wait`. Run commands in the `chapter-7` directory containing this guide. Docker may download the pinned ClickHouse 26.8.6.5 and MinIO images on first use. The lab publishes no host ports. You don’t need a local ClickHouse installation.
+
+Run the blocks in [tools.md](tools.md) in order. Skip the first `cd` if you’re already in `chapter-7`. To repeat a logged query, first refresh the ID prefix with the `demo=` line in 7.1. Keep the same prefix within each pair of listings that share an ID (7.5 and 7.6, 7.7 and 7.7a, 7.12 and 7.13).
+
+- **7.4** Watch execution and waiting overlap during one sleep. Then compare `agg_us` in the Chapter 6 records.
+- **7.5–7.6** Count three million different numbers as visitor IDs. Compare the [memory samples](evidence/ch7-memory.tsv) with the [thread records](evidence/ch7-threads.tsv) from the same run. Between the third and fourth samples, usage fell from about 132 MB to 23 MB while the peak rose to about 172 MB. Your samples may catch a different part of the run.
+- **7.7–7.7a** Match both worker IDs to the two records with `root = 0`.
+- **7.9–7.11** Follow two selected granules through the scan of roughly 2,048 rows to the 1,024 rows that pass the filter.
+- **7.12–7.13** Switch to hashing 300 million numbers. Plotting the CPU stacks requires curl, Perl, and access to raw.githubusercontent.com. If sampling or downloading is unavailable, read Figure 7.1 and continue to 7.14.
+
+Python 3.8 or newer can run the small queries and checks automatically. The script uses only the standard library.
 
 ```sh
 docker compose up -d --wait
 python3 examples.py results/tools
 ```
 
-See `processes.txt`, `cluster.txt`, `worker-processors.txt`, `samples.txt` and `stacks.txt` under `results/tools`. The last file contains folded CPU stacks from 300 million rows. For the SVG, run `cp results/tools/stacks.txt cpu-folded.txt` and continue from the `fg_repo=` line of 7.13. Drawing uses curl, Perl and raw.githubusercontent.com. If sampling or downloading is unavailable, use Figure 7.1 and continue.
+Look under `results/tools` for `processes.txt`, `metrics.txt`, `threads.txt`, `cluster.txt`, `worker-processors.txt`, `samples.txt`, and `stacks.txt`. To plot the captured stacks, run `cp results/tools/stacks.txt cpu-folded.txt` and continue from the `fg_repo=` line of 7.13.
 
-## 2. Daily report, Listings 7.14–7.25c
+## Run the daily report (7.14–7.25c)
 
-Run 7.14 once in your shell. Setup starts or reuses the coordinator, starts MinIO and replaces the lab tables in the chapter7 database. Run the second command only after you see `Chapter 7 ready` and the two `day_files` counts of 25 and 2.
+Chapter 6 already had two files for that day. Now we’ll use synthetic visits to see how file layout affects a query with warm metadata. The lab accesses MinIO directly. You can leave the Chapter 6 catalog offline and skip downloading its data. Use Docker Compose with `up --wait` and a Bash or Zsh shell in `chapter-7`.
 
 ```sh
 sh setup.sh
 docker compose exec coordinator clickhouse-client -d chapter7
 ```
 
-The fixture recreates the six dates and report definition from Chapter 6 with deterministic synthetic visits. Only the July 15 file layout changes between the two Iceberg tables. A fresh object prefix is used on each setup. These are local lab credentials. Setup prints the checks below.
+Run the first line of 7.14 first. It starts or reuses the coordinator and MinIO, rebuilds the lab tables in `chapter7`, and writes to a fresh object prefix. The storage credentials are for this local lab only. Check the `day_files` values of 25 and 2. Run the second line after you see `Chapter 7 ready`.
 
-| Table | All rows | All files | July 15 files | Rows per file on July 15 |
+| Table | Total rows | Total files | July 15 files | Rows per July 15 file |
 | --- | ---: | ---: | ---: | ---: |
 | lake_small | 300,000 | 35 | 25 | 2,000 |
 | lake_compact | 300,000 | 12 | 2 | 25,000 |
 
-If the only warnings mention `Delay accounting is not enabled` or `Linux transparent hugepages`, continue once you see `coordinator :)`. The lab does not require the kernel I/O wait counter. Leave the system settings alone. If setup fails or you get no prompt, check `docker compose --profile lake ps` and `docker compose logs --tail 60 coordinator storage`.
+**Once you see `coordinator :)`, use that client for the entire table below.** Paste one SQL block through its final semicolon and press Enter. The session holds your start time and reference report. If you disconnect, restart the measurements at 7.15.
 
-**Stay in this client.** Copy through the final semicolon, paste one complete block and press Enter. If Enter just adds a line and the entire block is present with no Query id yet, type `;` on the empty line and press Enter. If you see a Query id, wait for the prompt. Check A before repeating any timing statement. For terminals that cannot paste a block, use the automatic check below.
-
-| File | Listings | Check |
+| Listings | Copy from | What to check |
 | --- | --- | --- |
-| [steps.sql](sql/steps.sql) | 7.15 then 7.16, once each | First site is 0 with 45 hits and 45 users. Expect same_report = 1. |
-| steps.sql | 7.17, paste the block once | All ten queries are included. Rounds 2 and 4 already run in reverse order. Zero rows from FORMAT Null is expected. |
-| [profile.sql](sql/profile.sql) | 7.18 (A) | Five runs per group. Compare read_rows and median_ms. |
-| profile.sql | 7.19–7.21 | Find 7/37 in 7.19. Check that reader output and aggregation input both show 50,000 rows in 7.20. Find the reader name in 7.21. |
-| profile.sql | 7.22 (B), 7.23 (C), 7.24 (D) | B and C each show 10 rows. Match by ID and check the last two cache columns in B. D shows 25 × 2,000 and 2 × 25,000. |
-| steps.sql | Run 7.25a on its own. Wait for 1. | Paste the entire 7.25b block once. It already includes all five runs. |
-| steps.sql | Run 7.25c once | Three summary rows with five runs each. NULL indicates that the value varied across requests. |
-| profile.sql | Repeat B and C for details | Expect 15 rows each. A, B, C and 7.25c can all be repeated safely. |
+| 7.15, 7.16 | [steps.sql](sql/steps.sql) | Run each once. Site 0 has 45 visits and 45 distinct visitors. Expect `same_report = 1`. |
+| 7.17 | [steps.sql](sql/steps.sql) | Run the block once. It contains all five pairs, with rounds 2 and 4 reversed. Zero rows from `FORMAT Null` is expected. |
+| 7.18 | [profile.sql](sql/profile.sql) | Expect five runs per group. Compare `median_ms` and the scan counts. |
+| 7.19–7.21 | [profile.sql](sql/profile.sql) | Find `Granules: 7/37`. Follow 50,000 rows from the Iceberg reader to aggregation. Identify the reader by name. |
+| 7.22, 7.23 | [profile.sql](sql/profile.sql) | Each returns ten rows. Follow one `ch7-small` ID across the file counts, cache hits, reader times, and output rows. |
+| 7.24 | [profile.sql](sql/profile.sql) | Check the two layouts of 25 × 2,000 and 2 × 25,000. |
+| 7.25a, 7.25b | [steps.sql](sql/steps.sql) | Run 7.25a on its own. Once `same_report = 1`, run the entire 7.25b block once. |
+| 7.25c | [steps.sql](sql/steps.sql) | Expect three groups of five. A `NULL` in the last three columns indicates variation within a group. Repeat 7.22 and 7.23 to see all 15 requests. |
 
-[report.sql](sql/report.sql) is a template. [setup.sql](sql/setup.sql) defines the native table and the timed_runs view over system.query_log. [check.sql](sql/check.sql) checks the fixture. Setup handles all three files. Run `SHOW CREATE TABLE day_small;` in the client to see the query behind the small-file view.
+The setup script uses [report.sql](sql/report.sql) as a template, [setup.sql](sql/setup.sql) to create the native table and `timed_runs` view, and [check.sql](sql/check.sql) to validate the data. To inspect the report behind the small-file view, run `SHOW CREATE TABLE day_small;`.
 
-### Following the 17 ms gap in Chapter 6
+### Read your results
 
-Open the [five saved pairs](evidence/ch6-runs.tsv) and the [first Iceberg timeline](evidence/ch6-timeline.tsv). Both readers delivered 50,000 rows and both queries returned three sites. MergeTree scanned 57,344 rows in a median of 2 ms. Iceberg scanned 50,000 in 19 ms. Median analysis times were 0.303 and 10.614 ms, while aggregate processor work was 0.295 and 0.310 ms. These are separate medians and work can overlap. Do not add them.
+In the [15 timed queries from the book](evidence/ch7-requests.tsv), MergeTree scanned 57,344 rows in a median of 3 ms. Both Iceberg layouts scanned 50,000 rows. Switching from 25 files to two reduced the median from 15 ms to 10 ms and the bytes read from 332,737 to 265,998. Encoding and metadata organization also changed. The 5 ms difference can’t give us a cost per GET.
 
-The first Iceberg request took 19 ms. Divide `from_start_us` by 1,000 to obtain elapsed milliseconds.
+Look at `ch7-small` in 7.22. The column `requested_cache` comes from `Settings['use_iceberg_metadata_files_cache']` and should show 0. The column `metadata_hits` comes from `ProfileEvents['IcebergMetadataFilesCacheHits']`. A positive count confirms reuse. A zero can also mean the cache was enabled but missed. Repeat 7.22 after 7.25c to include `ch7-compact`. In the book, the two layouts had 40 and 17 hits per request and opened 25 and two files, respectively.
 
-| Time from start | Logged event |
-| --- | --- |
-| 0.198 and 4.237 ms | Request table information from the REST catalog, then log the table location |
-| 6.698–12.337 ms | Fetch table metadata JSON four times and the manifest list twice |
-| 13.499 and 13.679 ms | Fetch two manifests |
-| 16.131 and 17.357 ms | Log downloads of two Parquet files |
+Why are there hits with the setting at 0? In 7.14, [setup.sql](sql/setup.sql) sets it to 1 before creating the tables. Setup and validation warm the cache. [ClickHouse 26.8.6.5](https://github.com/ClickHouse/ClickHouse/blob/v26.8.6.5-lts/src/Storages/ObjectStorage/DataLakes/Iceberg/IcebergMetadata.cpp#L940-L960) keeps a reference to the cache when it initializes the table’s metadata object. Changing the setting to 0 in another session in 7.15 leaves those tables able to use the cache.
 
-Eight metadata downloads accounted for 29,089 bytes. The two data files accounted for 416,300. Together they match the ten GETs and 445,389 bytes recorded. Across five runs the first Parquet download entry appeared at a median of 15.913 ms. Row counts miss the work of locating the files. These event times cannot isolate network waits or allocate each millisecond of the gap.
+### A separate test with caching off from the start
 
-A [separate test on a Chapter 6 copy](evidence/ch6-cache.tsv) kept the snapshot fixed. Tags end in 0 for cache off or 1 for on. Skip warm-up round 0. The next six rounds alternate the order. Both settings opened two data files. With caching on, seven hits reduced GETs from ten to three and the median fell from 23 to 13 ms. That difference belongs to the new test. Chapter 7 uses MinIO directly and 1,000 synthetic sites to study file layout with warm metadata.
+Leave the main lab as it is. We tried [four combinations on the same files](evidence/ch7-binding.tsv). The tag records the initialization setting under `create`, the query setting under `read`, and a repetition number at the end. See also the [two fresh setups](evidence/ch7-init.tsv).
 
-### The setting in 7.15 and the hits in 7.22
-
-In 7.14, [setup.sql](sql/setup.sql) sets `use_iceberg_metadata_files_cache` to 1 before creating the tables. Setup and validation access the metadata. [ClickHouse 26.8.6.5](https://github.com/ClickHouse/ClickHouse/blob/v26.8.6.5-lts/src/Storages/ObjectStorage/DataLakes/Iceberg/IcebergMetadata.cpp#L940-L960) retains a cache reference when initializing a table’s metadata object. In 7.15 a different session requests 0. Compare the last two columns of the same Iceberg row in B.
-
-- `requested_cache` comes from `Settings['use_iceberg_metadata_files_cache']`. Expect 0.
-- `metadata_hits` comes from `ProfileEvents['IcebergMetadataFilesCacheHits']`. Positive counts confirm reuse. Zero alone cannot tell a disabled cache from one that missed.
-- Check `ch7-small` first. After 7.25c repeat B to include `ch7-compact`. In [the book’s run](evidence/ch7-requests.tsv) each small-file query had 40 hits and opened 25 objects. Each compact query had 17 hits and opened two. The `id` is the eight-character prefix shown in B and C. Your IDs and timings will differ.
-
-| At initialization | At query time | Small hits / GETs | Compact hits / GETs |
+| At initialization | At query time | Small files, hits / GETs | Larger files, hits / GETs |
 | --- | --- | --- | --- |
 | 1 | 0 or 1 | 40 / 25 | 17 / 2 |
 | 0 | 0 or 1 | 0 / 65 | 0 / 19 |
 
-These are [separate tests on the same files](evidence/ch7-binding.tsv). The tag records the initialization setting under `create` and the query setting under `read`. The last digit identifies the repetition. See also [two fresh setups](evidence/ch7-init.tsv). The exact counts depend on the layout and read path. To test disabling metadata caching, use a separate lab copy and Compose project name. **Replace** the initialization value 1 with 0 and restart at 7.14. Keep 0 in 7.15. The supplied `verify.py` checks the warm case. Use A, B, C and 7.25c for the separate experiment. Leave system caches alone.
+To try this independently, copy the lab directory and run `export COMPOSE_PROJECT_NAME=book498-ch7-cold` in a new shell. In the copy of `sql/setup.sql`, change `use_iceberg_metadata_files_cache = 1` to 0. Start at 7.14 and leave the 0 in 7.15. Check 7.18, 7.22, 7.23, and 7.25c manually. The supplied `verify.py` checks the warm setup. Clean up the copy’s containers in the new shell when done.
 
-If B reports unknown columns, the old `timed_runs` view may still be in place. Save any results you need, leave the old client and rerun both lines of 7.14 using this package. Restart at 7.15.
+## Optional exercise on the three row counts in 7.20
 
-### Three row counts in 7.20
+1. The output of `ReadFromObjectStorage` and the input of `Aggregating` both show 50,000 rows. Aggregation produces 1,000 groups.
+2. The top `Read` line uses [SelectedRows for the inner SELECT](https://github.com/ClickHouse/ClickHouse/blob/v26.8.6.5-lts/src/Interpreters/InterpreterExplainQuery.cpp#L1373-L1416). In the [independent trace](evidence/ch7-trace.tsv), `check7-S` has 25 increments of 2,000 rows at each of two layers. The total is 100,000. Aggregation received the rows once.
+3. The client’s `Processed` count includes 37 lines of plan text. The sum of 50,000 and 37 is 50,037, displayed as 50.04 thousand.
 
-1. Follow the output of `ReadFromObjectStorage` and the input of `Aggregating`. Both show 50,000 rows. Aggregation produced 1,000 groups.
-2. The top `Read` line uses [SelectedRows for the inner SELECT](https://github.com/ClickHouse/ClickHouse/blob/v26.8.6.5-lts/src/Interpreters/InterpreterExplainQuery.cpp#L1373-L1416). In the [independent trace](evidence/ch7-trace.tsv), `check7-S` has 25 increments of 2,000 rows each at both the inner and outer layers, totaling 100,000. In `check7-ES` and `check7-ESplus` the outer count also includes 37 and 56 lines of plan output. Aggregation received the input once. Use B for S3 bytes.
-3. The client’s `Processed` line follows progress. The short plan adds 37 lines to 50,000 rows, making 50,037, displayed as 50.04 thousand.
-
-**Optional** After 7.20 and before disconnecting, paste [row_counts.sql](sql/row_counts.sql) into the same client. Its tags are separate from the timed queries. Repeating it shows the latest request per tag. See the [recorded results](evidence/ch7-counts.tsv).
+After 7.20 and before disconnecting, paste [row_counts.sql](sql/row_counts.sql) into the same client. Its tags keep these queries out of the timed groups. You can repeat it to see the latest request per tag. Compare the last three rows with the [saved results](evidence/ch7-counts.tsv).
 
 | Request | read_rows | result_rows | SelectedRows for the whole request | opened |
 | --- | ---: | ---: | ---: | ---: |
@@ -98,15 +125,25 @@ If B reports unknown columns, the old `timed_runs` view may still be in place. S
 | Short plan | 50,037 | 37 | 100,037 | 25 |
 | Detailed plan | 50,056 | 56 | 100,056 | 25 |
 
-The plan grew by 19 lines, progress grew by 19 rows and the object count stayed the same. The summary is captured before plan text is emitted. Plan length depends on version and display options. For ordinary timed reports use `read_rows` in A or B. Neither halving nor subtracting result counts is a general correction.
+The summary is captured before plan text is emitted. The full request includes that text. When the plan grew by 19 lines, `read_rows` also grew by 19. Plan length depends on the version and display options. For ordinary timed reports, read `read_rows` in 7.18 or 7.22. The ratios and differences above are specific to this example.
 
-### Interpreting differences
+## Troubleshooting
 
-- If the session closes, reconnect with the second command of 7.14. Start at 7.15 to recreate the two temporary tables and restart timing. No reload is needed. A new window excludes earlier runs. Avoid running two timing sessions concurrently.
-- Stop on a failed equality check. Check the database and whether the fixture was rebuilt. If a batch stops partway through or a count looks wrong, recheck A. If still wrong, reconnect and restart at 7.15 to preserve the order. If B or C is incomplete, repeat A first to flush logs. The displayed IDs are prefixes. C joins full IDs.
-- For this fixture expect 50,000 rows delivered by the readers. MergeTree normally scans 57,344 rows across seven granules. Iceberg skips ten files in both layouts and opens 25 or 2. Check D if these differ. GET counts and timings can vary. A faster run is not a correctness check.
-- The two Iceberg copies use the same sorted visits. Writing different batch sizes also changes file metadata and may change encoded bytes. This comparison does not measure a fixed cost per GET or reconstruct the original Chapter 6 timings.
+| Symptom | What to do |
+| --- | --- |
+| `Delay accounting is not enabled` or `Linux transparent hugepages` warning | Continue at `coordinator :)`. The lab doesn’t need kernel I/O wait counts. Leave system settings alone. |
+| Setup fails or no prompt appears | Check `docker compose --profile lake ps` and `docker compose logs --tail 60 coordinator storage` in the shell. |
+| Enter only adds a line | If the whole block is present and there’s no `Query id` yet, type `;` on the empty line and press Enter. If a query ID has appeared, wait for the prompt. |
+| Disconnected client | Reconnect with the second line of 7.14. Start at 7.15 to recreate the temporary tables and restart timing. The new start time excludes older runs. Avoid concurrent timing sessions. |
+| `same_report = 0` | Stop before timing. Check that you’re in `chapter7` and whether another client rebuilt the tables. If so, reconnect and restart at 7.15. |
+| Unsure whether a timing block ran or a count is wrong | Repeat 7.18. If the count is still wrong, reconnect and restart at 7.15 to preserve the run order. |
+| Missing rows in 7.22 or 7.23 | Repeat 7.18 to flush logs, then recheck both listings. They display eight-character prefixes. The join uses full IDs. |
+| Unknown column in 7.22 | An older `timed_runs` view may lack the cache columns. Save any results you need, exit the client, and repeat 7.14 with this package. |
+| Fewer than two memory samples | Refresh `demo` in 7.1. Shorten the sampling interval in 7.5 and retry. Use that same ID for 7.6. |
+| Larger files took longer | Check layouts in 7.24, opened files and cache hits in 7.22, and 50,000 output rows in 7.23. Timings and GET counts can vary. Speedup is not a pass condition. |
 
-### Optional independent check and cleanup
+## Independent check and cleanup
 
-Leave the client with Ctrl+D. In the chapter-7 directory run `python3 verify.py` to run 7.15–7.25c automatically in a new session. It checks equality, layout, order, reads, metadata hits and request IDs and prints a three-row summary. Timings can differ from the manual run. To remove the lab containers, run `docker compose --profile lake down`. To remove this lab’s anonymous data volumes too, use `docker compose --profile lake down -v` instead.
+Press Ctrl+D at an empty prompt to exit the client. After setup, run `python3 verify.py` in the local `chapter-7` directory to run 7.15–7.25c in a fresh session. It checks report equality, order, query IDs, row counts, file counts, and cache hits, then prints a three-row summary. Its timings may differ from yours.
+
+Run `docker compose --profile lake down` to remove the lab containers. To remove this lab’s anonymous data volumes as well, use `docker compose --profile lake down -v`.

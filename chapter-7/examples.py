@@ -21,7 +21,7 @@ GROUP BY k ORDER BY k
 SETTINGS max_threads = 2, use_query_condition_cache = 0,
          use_skip_indexes_on_data_read = 0"""
 LOG_LOAD = "SELECT sum(number) FROM numbers(10000)"
-CPU_LOAD = "SELECT sum(cityHash64(number)) FROM numbers_mt(100000000)"
+DISTINCT_LOAD = "SELECT uniqExact(number) FROM numbers_mt(3000000)"
 SAMPLE_LOAD = "SELECT sum(cityHash64(number)) FROM numbers_mt(300000000)"
 LIVE_LOAD = "SELECT sleep(2)"
 PROCESSOR_LOAD = "SELECT sleep(0.15)"
@@ -89,7 +89,7 @@ SETTINGS allow_introspection_functions = 1
 FORMAT TabSeparatedRaw""",
 }
 
-CPU_SETTINGS = ("--max_threads=2", "--log_query_threads=1", "--query_metric_log_interval=20")
+DISTINCT_SETTINGS = ("--max_threads=2", "--log_query_threads=1", "--query_metric_log_interval=20")
 SAMPLING_SETTINGS = ("--max_threads=2", "--query_profiler_cpu_time_period_ns=5000000",
                      "--query_profiler_real_time_period_ns=5000000")
 
@@ -135,7 +135,10 @@ def main():
     save("log-result", run.query(LOG_LOAD, query_id=f"{prefix}-log"))
     save("processor-result", run.query(PROCESSOR_LOAD, query_id=f"{prefix}-proc",
                                        settings=("--log_processors_profiles=1",)))
-    save("cpu-result", run.query(CPU_LOAD, query_id=f"{prefix}-cpu", settings=CPU_SETTINGS))
+    distinct = run.query(DISTINCT_LOAD, query_id=f"{prefix}-distinct", settings=DISTINCT_SETTINGS)
+    save("distinct-result", distinct)
+    if distinct.strip() != "3000000":
+        raise RuntimeError("7.5 should count exactly 3,000,000 distinct values")
     save("remote-result", run.query(REMOTE_LOAD, query_id=f"{prefix}-remote"))
     save("sample-result", run.query(SAMPLE_LOAD, query_id=f"{prefix}-sample", settings=SAMPLING_SETTINGS))
     run.flush(*run.SERVICES)
@@ -143,10 +146,12 @@ def main():
     log = run.tsv(lookup("query-log", "log"))
     if len(log) != 1 or log[0]["read_rows"] != "10000" or log[0]["result_rows"] != "1":
         raise RuntimeError("Query log did not match the short aggregate")
-    for name, role, minimum in (("processors", "proc", 2), ("metrics", "cpu", 2),
-                                 ("threads", "cpu", 2), ("cluster", "remote", 3)):
+    for name, role, minimum in (("processors", "proc", 2), ("metrics", "distinct", 2),
+                                 ("threads", "distinct", 2), ("cluster", "remote", 3)):
         if len(run.tsv(lookup(name, role))) < minimum:
             raise RuntimeError(f"{name} did not contain enough example rows")
+    samples = run.tsv((directory / "metrics.txt").read_text())
+    print("7.5 memory samples (bytes):", ", ".join(row["memory_B"] for row in samples))
     cluster = run.tsv((directory / "cluster.txt").read_text())
     if len(cluster) != 3 or {row["host"] for row in cluster} != set(run.SERVICES) or sum(
         int(row["root"]) for row in cluster
@@ -172,7 +177,7 @@ def main():
     run.save(directory, "manifest.json", json.dumps({
         "prefix": prefix, "server_version": version.strip(),
         "processor_logging": "--log_processors_profiles=1",
-        "cpu_settings": CPU_SETTINGS, "sampling_settings": SAMPLING_SETTINGS,
+        "distinct_settings": DISTINCT_SETTINGS, "sampling_settings": SAMPLING_SETTINGS,
     }, indent=2) + "\n")
     print(f"All example checks passed. Results: {directory}")
     print("Use stacks.txt as input for the optional SVG in Listing 7.13.")

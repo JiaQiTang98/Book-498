@@ -17,6 +17,10 @@ ch --query 'SELECT version()'
 
 ## 7.2  Live query · 运行中的查询
 
+If you see just a header, the second query may have missed the two-second window. Retry the whole block. The automatic version in `examples.py` polls for the query.
+
+如果只看到表头，第二条查询可能错过了这两秒。可以重试整个代码块，或用 `examples.py` 自动轮询。
+
 ```sh
 ch --query_id="$demo-live" --query 'SELECT sleep(2)' >/dev/null &
 live_pid=$!
@@ -44,7 +48,11 @@ FORMAT TSVWithNames
 SQL
 ```
 
-## 7.4  Processors · 执行与等待
+## 7.4  Which processor was waiting? · 哪个处理器在等？
+
+Compare `ExpressionTransform.run_us` with `LazyOutputFormat.wait_in_us`. Both cover the same sleep. Now compare `agg_us` in the [five Chapter 6 pairs](evidence/ch6-runs.tsv). Does visitor counting explain the 17 ms gap?
+
+对照 `ExpressionTransform` 的 `run_us` 和 `LazyOutputFormat` 的 `wait_in_us`。这两列都包含了同一段休眠时间。再看[第 6 章的五轮记录](evidence/ch6-runs.tsv)中的 `agg_us`，统计独立访客的耗时能解释 17 ms 的差距吗？
 
 ```sh
 ch --query_id="$demo-proc" --log_processors_profiles=1 \
@@ -60,14 +68,18 @@ FORMAT TSVWithNames
 SQL
 ```
 
-## 7.5  Memory · 内存采样
+## 7.5  How much memory does an exact count need? · 精确去重需要多少内存？
+
+The report counts distinct visitors. Here every number stands for a different visitor, so the exact count should be 3,000,000. Compare the first and last samples shown below the count. The query may keep running after the fourth sample.
+
+日报要统计独立访客。这里用不同的数字代表不同的访客，所以查询结果应为 3,000,000。比较结果下方第一条和最后一条采样记录。第四次采样后，查询可能还在运行。
 
 ```sh
-ch --query_id="$demo-cpu" --max_threads=2 --log_query_threads=1 \
+ch --query_id="$demo-distinct" --max_threads=2 --log_query_threads=1 \
     --query_metric_log_interval=20 \
-    --query 'SELECT sum(cityHash64(number)) FROM numbers_mt(100000000)'
+    --query 'SELECT uniqExact(number) FROM numbers_mt(3000000)'
 ch --query 'SYSTEM FLUSH LOGS'
-ch --param_id="$demo-cpu" <<'SQL'
+ch --param_id="$demo-distinct" <<'SQL'
 SELECT event_time_microseconds AS sampled_at,
        memory_usage AS memory_B, peak_memory_usage AS peak_B
 FROM system.query_metric_log
@@ -77,10 +89,14 @@ FORMAT TSVWithNames
 SQL
 ```
 
-## 7.6  Threads · 线程
+## 7.6  Which threads did the work? · 哪些线程参与了去重？
+
+Use the same ID as in 7.5. Compare the two `QueryPipelineEx` rows if both appear. Their peak allocations can occur at different times.
+
+沿用 7.5 的查询 ID。如果有两条 `QueryPipelineEx` 记录，比较它们的耗时和内存峰值。两个线程可能在不同的时刻达到峰值。
 
 ```sh
-ch --param_id="$demo-cpu" <<'SQL'
+ch --param_id="$demo-distinct" <<'SQL'
 SELECT thread_name, thread_id, query_duration_ms AS ms,
        peak_memory_usage AS peak_B
 FROM system.query_thread_log
@@ -194,7 +210,11 @@ SETTINGS max_threads = 2, use_query_condition_cache = 0,
 SQL
 ```
 
-## 7.12  Samples · 调用栈采样
+## 7.12  Where does the CPU spend its time? · CPU 在忙什么？
+
+This query hashes 300 million numbers so the profiler has time to collect stacks. Use the CPU samples for 7.13. The daily report starts independently at 7.14.
+
+这里对 3 亿个数字做哈希计算，给采样器留出时间。7.13 使用其中的 CPU 样本绘图。只做日报实验可以从 7.14 开始。
 
 ```sh
 ch --query_id="$demo-sample" --max_threads=2 \
