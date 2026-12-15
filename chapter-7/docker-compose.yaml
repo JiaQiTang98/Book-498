@@ -1,4 +1,4 @@
-name: book498-chapter7
+name: book498-chapter7-daily
 
 x-clickhouse: &clickhouse
   image: clickhouse/clickhouse-server@sha256:a73b5c0fb6f88e02357aead0906ad53882b07e4d202327489798844ba745e64d
@@ -16,6 +16,14 @@ x-clickhouse: &clickhouse
     retries: 30
 
 services:
+  storage:
+    image: clickhouse/minio-minio@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    profiles: ["lake"]
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["mkdir -p /data/chapter7 && exec minio server /data --address :9000"]
+    environment:
+      MINIO_ROOT_USER: ch7lab
+      MINIO_ROOT_PASSWORD: ch7-local-demo
   coordinator:
     <<: *clickhouse
     hostname: coordinator

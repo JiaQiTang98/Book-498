@@ -22,6 +22,7 @@ SETTINGS max_threads = 2, use_query_condition_cache = 0,
          use_skip_indexes_on_data_read = 0"""
 LOG_LOAD = "SELECT sum(number) FROM numbers(10000)"
 CPU_LOAD = "SELECT sum(cityHash64(number)) FROM numbers_mt(100000000)"
+SAMPLE_LOAD = "SELECT sum(cityHash64(number)) FROM numbers_mt(300000000)"
 LIVE_LOAD = "SELECT sleep(2)"
 PROCESSOR_LOAD = "SELECT sleep(0.15)"
 REMOTE_LOAD = """SELECT hostName() AS worker
@@ -50,12 +51,13 @@ FROM system.query_metric_log
 WHERE query_id = {id:String}
 ORDER BY event_time_microseconds LIMIT 4
 FORMAT TSVWithNames""",
-    "threads": """SELECT thread_name, query_duration_ms AS ms, peak_memory_usage AS peak_B
+    "threads": """SELECT thread_name, thread_id, query_duration_ms AS ms,
+       peak_memory_usage AS peak_B
 FROM system.query_thread_log
 WHERE query_id = {id:String}
 ORDER BY query_duration_ms DESC, thread_id LIMIT 4
 FORMAT TSVWithNames""",
-    "cluster": """SELECT hostName() AS host, is_initial_query AS root,
+    "cluster": """SELECT hostName() AS host, is_initial_query AS root, query_id,
        query_duration_ms AS ms, read_rows
 FROM clusterAllReplicas('chapter7_logs', system.query_log)
 WHERE initial_query_id = {id:String} AND type = 'QueryFinish'
@@ -122,7 +124,7 @@ def main():
                                        settings=("--log_processors_profiles=1",)))
     save("cpu-result", run.query(CPU_LOAD, query_id=f"{prefix}-cpu", settings=CPU_SETTINGS))
     save("remote-result", run.query(REMOTE_LOAD, query_id=f"{prefix}-remote"))
-    save("sample-result", run.query(CPU_LOAD, query_id=f"{prefix}-sample", settings=SAMPLING_SETTINGS))
+    save("sample-result", run.query(SAMPLE_LOAD, query_id=f"{prefix}-sample", settings=SAMPLING_SETTINGS))
     run.flush(*run.SERVICES)
 
     log = run.tsv(lookup("query-log", "log"))
@@ -143,8 +145,10 @@ def main():
         output = save(name, run.query(f"{command}\n{EXPLAIN_QUERY}"))
         if not output.strip():
             raise RuntimeError(f"{command} did not produce output")
-    if set(row["trace_type"] for row in run.tsv(lookup("samples", "sample"))) != {"CPU", "Real"}:
-        raise RuntimeError("Sampling did not capture both CPU and wall-clock records")
+    types = {row["trace_type"] for row in run.tsv(lookup("samples", "sample"))}
+    if types != {"CPU", "Real"}:
+        raise RuntimeError("See samples.txt. Check sampling support or increase SAMPLE_LOAD "
+                           "and rerun. The daily lab can start independently at 7.14.")
     lookup("stacks", "sample")
 
     run.save(directory, "manifest.json", json.dumps({
@@ -153,6 +157,7 @@ def main():
         "cpu_settings": CPU_SETTINGS, "sampling_settings": SAMPLING_SETTINGS,
     }, indent=2) + "\n")
     print(f"All example checks passed. Results: {directory}")
+    print("Use stacks.txt as input for the optional SVG in Listing 7.13.")
 
 
 if __name__ == "__main__":

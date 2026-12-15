@@ -1,61 +1,39 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-
-docker compose up -d --wait coordinator shard1 shard2
-
-client() {
-    node=$1
-    shift
-    docker compose exec -T "$node" clickhouse-client "$@"
-}
-
-client coordinator --multiquery < sql/setup_fixture.sql
-
-for node in shard1 shard2; do
-    client "$node" --query 'CREATE DATABASE IF NOT EXISTS chapter7'
+docker compose up -d --wait coordinator storage
+ch7_client() { docker compose exec -T coordinator clickhouse-client "$@"; }
+# A fresh object prefix prevents a second setup from appending to earlier snapshots.
+prefix=$(ch7_client --query 'SELECT generateUUIDv4()')
+attempt=0
+until docker compose exec -T storage curl -fsS http://localhost:9000/minio/health/ready >/dev/null 2>&1; do
+    attempt=$((attempt+1))
+    if [ "$attempt" -ge 30 ]; then
+        echo 'MinIO is not ready. Check docker compose logs storage.' >&2
+        exit 1
+    fi
+    sleep 1
 done
-
-for layout in skewed balanced; do
-    case "$layout" in
-        skewed) boundary=9 ;;
-        balanced) boundary=5 ;;
-    esac
-    relation=hits_${layout}_local
-
-    for node in shard1 shard2; do
-        client "$node" --param_relation="$relation" --param_sort_key=EventDate < sql/create_local.sql
-        case "$node" in
-            shard1) lower=0; upper=$boundary ;;
-            shard2) lower=$boundary; upper=10 ;;
-        esac
-        client "$node" --param_relation="$relation" --param_lo="$lower" --param_hi="$upper" --query "
-            INSERT INTO chapter7.{relation:Identifier}
-            SELECT EventDate, CounterID, UserID
-            FROM remote('coordinator', chapter7.fixture)
-            WHERE bucket >= {lo:UInt8} AND bucket < {hi:UInt8}
-        "
+printf '%s\n' 'Creating 300,000 visits. Writing Iceberg files to local MinIO ...'
+{
+    cat sql/setup.sql
+    for layout in small compact; do
+        printf "CREATE OR REPLACE TABLE lake_%s (EventDate Date32, CounterID Int32, UserID Int64)\n" "$layout"
+        printf "ENGINE = IcebergS3('http://storage:9000/chapter7/%s/%s/', 'ch7lab', 'ch7-local-demo') PARTITION BY EventDate;\n" "$prefix" "$layout"
+        for day in 03 09 15 21 29 31; do
+            batch=25000
+            if [ "$layout" = small ] && [ "$day" = 15 ]; then batch=2000; fi
+            offset=0
+            while [ "$offset" -lt 50000 ]; do
+                printf "INSERT INTO lake_%s SELECT * FROM native_hits WHERE EventDate = '2013-07-%s' ORDER BY CounterID, UserID LIMIT %s, %s;\n" "$layout" "$day" "$offset" "$batch"
+                offset=$((offset + batch))
+            done
+        done
     done
-
-    client coordinator --param_relation="hits_$layout" --param_remote="$relation" --query "
-        CREATE OR REPLACE TABLE chapter7.{relation:Identifier}
-        (EventDate Date32, CounterID Int32, UserID Int64)
-        ENGINE = Distributed('chapter7_workers', 'chapter7', {remote:String})
-    "
-done
-
-create_report() {
-    node=$1
-    view=$2
-    relation=$3
-    {
-        printf 'CREATE OR REPLACE VIEW chapter7.%s AS\n' "$view"
-        sed "s/{source:Identifier}/$relation/" sql/report.sql
-    } | client "$node"
-}
-
-create_report coordinator monthly_90_10 hits_skewed
-create_report coordinator monthly_50_50 hits_balanced
-create_report shard1 monthly_shard1 hits_balanced_local
-
-client coordinator < sql/two_pass.sql
+    for pair in mt:native_hits small:lake_small compact:lake_compact; do
+        printf 'CREATE OR REPLACE VIEW day_%s AS\n' "${pair%%:*}"
+        sed "s/{source:Identifier}/${pair#*:}/" sql/report.sql
+    done
+} | ch7_client --multiquery
+ch7_client -d chapter7 --multiquery < sql/check.sql
+printf '%s\n' 'Chapter 7 ready. Open the coordinator and start with 7.15.'

@@ -1,2 +1,5 @@
 /results/
 /__pycache__/
+/cpu-folded.txt
+/cpu-flamegraph.svg
+/flamegraph.pl
