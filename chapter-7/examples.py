@@ -8,7 +8,7 @@ import subprocess
 import time
 from uuid import uuid4
 
-import run
+import example_client as run
 
 SETUP = """CREATE DATABASE IF NOT EXISTS chapter7_tools;
 CREATE OR REPLACE TABLE chapter7_tools.events (id UInt32)

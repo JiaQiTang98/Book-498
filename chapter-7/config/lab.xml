@@ -1,4 +1,16 @@
 <clickhouse>
+    <query_log>
+        <flush_interval_milliseconds>1000</flush_interval_milliseconds>
+    </query_log>
+    <processors_profile_log>
+        <flush_interval_milliseconds>1000</flush_interval_milliseconds>
+    </processors_profile_log>
+    <text_log>
+        <database>system</database>
+        <table>text_log</table>
+        <level>trace</level>
+        <flush_interval_milliseconds>1000</flush_interval_milliseconds>
+    </text_log>
     <remote_servers>
         <chapter7_workers>
             <shard><replica><host>shard1</host><port>9000</port></replica></shard>
