@@ -1,0 +1,4 @@
+tag	read_rows	result_rows	selected_rows	opened
+proof-report	50000	1000	100000	25
+proof-short	50037	37	100037	25
+proof-long	50056	56	100056	25

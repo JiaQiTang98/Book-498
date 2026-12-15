@@ -64,6 +64,19 @@ WHERE initial_query_id = {id:String} AND type = 'QueryFinish'
     AND query_kind = 'Select'
 ORDER BY root DESC, host
 FORMAT TSVWithNames""",
+    "worker-processors": """SELECT hostName() AS host, query_id, name, elapsed_us AS run_us, output_rows
+FROM clusterAllReplicas('chapter7_workers', system.processors_profile_log)
+WHERE initial_query_id = {id:String}
+  AND query_id GLOBAL IN
+  (
+      SELECT query_id
+      FROM clusterAllReplicas('chapter7_workers', system.query_log)
+      WHERE initial_query_id = {id:String}
+        AND type = 'QueryFinish' AND query_kind = 'Select'
+  )
+ORDER BY host, run_us DESC, name
+LIMIT 3 BY host
+FORMAT TSVWithNames""",
     "samples": """SELECT trace_type, count() AS samples
 FROM system.trace_log
 WHERE query_id = {id:String} AND trace_type IN ('CPU', 'Real')
@@ -139,6 +152,11 @@ def main():
         int(row["root"]) for row in cluster
     ) != 1:
         raise RuntimeError("Cluster example did not correlate the coordinator and workers")
+
+    workers = {(row["host"], row["query_id"]) for row in cluster if row["root"] == "0"}
+    processors = run.tsv(lookup("worker-processors", "remote"))
+    if {(row["host"], row["query_id"]) for row in processors} != workers:
+        raise RuntimeError("7.7a did not match both SELECT IDs from 7.7. Check worker logs.")
 
     for name, command in (("plan", "EXPLAIN PLAN indexes = 1"),
                           ("pipeline", "EXPLAIN PIPELINE"), ("analyze", "EXPLAIN ANALYZE")):

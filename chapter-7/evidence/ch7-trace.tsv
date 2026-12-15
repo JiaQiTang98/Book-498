@@ -1,0 +1,7 @@
+tag	location	event	updates	total	sample_increments
+check7-ES	nested	SelectedRows	25	50000	[2000]
+check7-ES	outer	SelectedRows	26	50037	[37,2000]
+check7-ESplus	nested	SelectedRows	25	50000	[2000]
+check7-ESplus	outer	SelectedRows	26	50056	[56,2000]
+check7-S	nested	SelectedRows	25	50000	[2000]
+check7-S	outer	SelectedRows	25	50000	[2000]

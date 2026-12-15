@@ -1,0 +1,15 @@
+from_start_us	logger_name	stage	object_size_B
+198	RestCatalog(s3://chapter6/)	REST request	\N
+4237	RestCatalog(s3://chapter6/)	REST table location	\N
+6698	IcebergMetadata	metadata JSON	3354
+7913	IcebergMetadata	metadata JSON	3354
+8823	IcebergMetadata	manifest list	1859
+9999	IcebergMetadata	metadata JSON	3354
+11472	IcebergMetadata	metadata JSON	3354
+12337	IcebergMetadata	manifest list	1859
+13499	IcebergIterator	manifest	5974
+13679	IcebergIterator	manifest	5981
+16131	StorageObjectStorageSource	Parquet	206856
+17349	AggregatingTransform	aggregate output	\N
+17357	StorageObjectStorageSource	Parquet	209444
+18493	AggregatingTransform	aggregate output	\N

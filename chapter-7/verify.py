@@ -11,7 +11,7 @@ def blocks():
     for filename in ("steps.sql", "profile.sql"):
         text = (ROOT / "sql" / filename).read_text(encoding="utf-8")
         for name, body in re.findall(
-            r"^-- 7\.(\d+[ab]?)  [^\n]*\n(.*?)(?=^-- 7\.|\Z)", text, re.M | re.S
+            r"^-- 7\.(\d+[abc]?)  [^\n]*\n(.*?)(?=^-- 7\.|\Z)", text, re.M | re.S
         ):
             found[name] = body.strip()
     return found
@@ -24,17 +24,22 @@ def require(test, message):
 
 def main():
     sql = blocks()
-    sql["reverse"] = "\n".join(reversed(sql["17"].split("\n\n")))
-    sequence = ["15", "16", "17", "reverse", "17", "reverse", "17",
-                "18", "19", "20", "21", "22", "23", "24", "25a"]
-    sequence += ["25b"] * 5 + ["18", "22", "23"]
+    sequence = ["15", "16", "17", "18", "19", "20", "21", "22", "23", "24",
+                "25a", "25b", "25c", "18", "22", "23"]
+    sql["order"] = """
+        SELECT log_comment FROM system.query_log
+        WHERE type = 'QueryFinish' AND is_initial_query = 1
+          AND query_start_time_microseconds >= (SELECT since FROM lab_start)
+          AND log_comment IN ('ch7-mt', 'ch7-small', 'ch7-compact')
+        ORDER BY query_start_time_microseconds, query_id;"""
+    sequence.append("order")
     script = "\n".join(
         f"SELECT '__{i}_{name}__' FORMAT TSV;\n{sql[name]}"
         for i, name in enumerate(sequence)
     )
     run = subprocess.run(
         ["docker", "compose", "exec", "-T", "coordinator", "clickhouse-client",
-         "--multiquery", "--database", "chapter7", "--format", "TSV"],
+         "--multiquery", "--database", "chapter7"],
         input=script + "\n", cwd=ROOT, text=True, stdout=subprocess.PIPE, check=True,
     )
     parts = {}
@@ -62,16 +67,35 @@ def main():
         require(len(b) == len(c) == size * 5, "B/C request count")
         for tag, count, ms, low, high in a:
             require(count == "5" and low == high == str(expected[tag][0]), f"A rows for {tag}")
-        for tag, qid, ms, read, skipped, candidates, opened, gets, s3_bytes in b:
+        for tag, qid, ms, read, skipped, candidates, opened, gets, s3_bytes, requested, hits in b:
             require((int(read), int(skipped), int(opened)) == expected[tag],
                     f"B rows or objects for {tag} {qid}")
             require(candidates == opened, f"candidate files for {qid}")
+            require(requested == "0", f"7.15 session setting for {qid}. Check query settings logging.")
+            if tag != "ch7-mt":
+                require(int(hits) > 0, f"No metadata cache hits for {qid}. "
+                        "Check the setup setting and warm-up before comparing with the book.")
         keys = {tuple(row[:3]) for row in b}
         require(len(keys) == len(b) and keys == {tuple(row[:3]) for row in c}, "request IDs")
         require(all(row[-1] == "50000" for row in c), "reader output")
+    mt, small = "ch7-mt", "ch7-small"
+    expected_order = [mt, small, small, mt, mt, small, small, mt, mt, small] + ["ch7-compact"] * 5
+    require([row[0] for row in rows("order")] == expected_order, "7.17 and 7.25b order")
+    summary = rows("25c")
+    require([row[0] for row in summary] == [mt, small, "ch7-compact"], "7.25c layout order")
+    for tag, runs, median, read, opened, size in summary:
+        require([tag, runs, median, read, read] in rows("18"), f"7.25c totals for {tag}")
+        requests = [row for row in rows("22") if row[0] == tag]
+        for column, reported in ((6, opened), (8, size)):
+            values = {row[column] for row in requests}
+            expected_value = values.pop() if len(values) == 1 else r"\N"
+            require(reported == expected_value, f"7.25c object counts or bytes for {tag}")
+    print("7.22: requested_cache = 0. Observed (metadata_hits, gets) per request:")
+    for tag in ("ch7-small", "ch7-compact"):
+        print(tag, sorted({(int(r[10]), int(r[7])) for r in rows("22") if r[0] == tag}))
     print("Both reports match. All 15 timed requests agree with the file and row checks.")
-    print("run\truns\tmedian_ms\tmin_rows\tmax_rows")
-    for record in rows("18"):
+    print("run\truns\tmedian_ms\tread_rows\topened\ts3_bytes")
+    for record in summary:
         print("\t".join(record))
     print("Iceberg files opened per day: small 25, compact 2. Reader output: 50000 rows.")
 

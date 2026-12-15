@@ -1,5 +1,8 @@
 CREATE DATABASE IF NOT EXISTS chapter7;
 USE chapter7;
+-- Initialize both Iceberg tables with the metadata file cache enabled.
+-- 7.15 changes the query setting later. Check actual hits in 7.22.
+SET use_iceberg_metadata_files_cache = 1;
 SET allow_insert_into_iceberg = 1, max_threads = 1, max_insert_threads = 1;
 CREATE OR REPLACE TABLE native_hits
 (
@@ -21,6 +24,8 @@ FROM numbers(300000);
 CREATE OR REPLACE VIEW timed_runs AS
 SELECT log_comment AS run, query_id, event_time_microseconds AS finished,
        query_duration_ms AS ms, read_rows,
+       Settings['use_iceberg_metadata_files_cache'] AS requested_cache,
+       ProfileEvents['IcebergMetadataFilesCacheHits'] AS metadata_hits,
        ProfileEvents['IcebergPartitionPrunedFiles'] AS skipped,
        ProfileEvents['IcebergMetadataReturnedObjectInfos'] AS candidates,
        ProfileEvents['ObjectStorageReadObjects'] AS opened,

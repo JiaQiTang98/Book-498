@@ -113,6 +113,34 @@ FORMAT TSVWithNames
 SQL
 ```
 
+## 7.7a  Follow the workers · 查看分片处理器
+
+Stay in the original shell after 7.7. This block uses the existing request ID. It reads the workers’ logs and keeps only the child SELECTs, excluding requests for table structure. Match each worker ID to 7.7.
+
+执行完 7.7 后留在原终端。下面的命令沿用入口 ID，到两个分片查处理器，筛出读取数据的 SELECT，排除查询表结构的请求。将每个分片的 ID 与 7.7 对照。
+
+```sh
+ch --param_id="$demo-remote" <<'SQL'
+SELECT hostName() AS host, query_id, name, elapsed_us AS run_us, output_rows
+FROM clusterAllReplicas('chapter7_workers', system.processors_profile_log)
+WHERE initial_query_id = {id:String}
+  AND query_id GLOBAL IN
+  (
+      SELECT query_id
+      FROM clusterAllReplicas('chapter7_workers', system.query_log)
+      WHERE initial_query_id = {id:String}
+        AND type = 'QueryFinish' AND query_kind = 'Select'
+  )
+ORDER BY host, run_us DESC, name
+LIMIT 3 BY host
+FORMAT TSVWithNames
+SQL
+```
+
+Expect up to three processors per worker. If a node is missing, repeat the log flush loop in 7.7 and retry 7.7a. Keep the same demo prefix.
+
+每个分片最多显示三个处理器。若缺少某个分片，保留 demo，只重跑 7.7 中从 for 到 done 的刷新循环，再跑 7.7a。
+
 ## 7.8  Test table · 小表
 
 ```sh
