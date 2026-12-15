@@ -1,7 +1,7 @@
 CREATE DATABASE IF NOT EXISTS chapter7;
 USE chapter7;
 -- Initialize both Iceberg tables with the metadata file cache enabled.
--- 7.15 changes the query setting later. Check actual hits in 7.22.
+-- Keep the same setting for the comparison in 7.9–7.17.
 SET use_iceberg_metadata_files_cache = 1;
 SET allow_insert_into_iceberg = 1, max_threads = 1, max_insert_threads = 1;
 CREATE OR REPLACE TABLE native_hits

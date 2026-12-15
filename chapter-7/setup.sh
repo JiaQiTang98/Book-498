@@ -36,4 +36,13 @@ printf '%s\n' 'Creating 300,000 visits. Writing Iceberg files to local MinIO ...
     done
 } | ch7_client --multiquery
 ch7_client -d chapter7 --multiquery < sql/check.sql
-printf '%s\n' 'Chapter 7 ready. Open the coordinator and start with 7.15.'
+ch7_client -d chapter7 --multiquery < sql/history.sql
+for pair in runs:ch6_runs timeline:ch6_timeline cache:ch6_cache; do
+    tail -n +2 "evidence/ch6-${pair%:*}.tsv" | ch7_client -d chapter7 \
+        --query "INSERT INTO raw_${pair#*:} FORMAT TSV"
+done
+ch7_client -d chapter7 --query "SELECT throwIf(
+    (SELECT count() FROM history) != 10 OR
+    (SELECT count() FROM raw_ch6_timeline) != 14 OR
+    (SELECT count() FROM raw_ch6_cache) != 14, 'Incomplete Chapter 6 evidence') FORMAT Null"
+printf '%s\n' 'Chapter 7 ready. Open the client and start at 7.2.'

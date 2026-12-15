@@ -1,4 +1,4 @@
-name: book498-chapter7-daily
+name: book498-chapter7-case
 
 x-clickhouse: &clickhouse
   image: clickhouse/clickhouse-server@sha256:a73b5c0fb6f88e02357aead0906ad53882b07e4d202327489798844ba745e64d

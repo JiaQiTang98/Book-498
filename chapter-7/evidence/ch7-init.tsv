@@ -1,7 +1,0 @@
-init_setting	run	query_setting	metadata_hits	metadata_misses	opened	gets	s3_B	runs	median_ms
-1	ch7-compact	0	17	0	2	2	265998	5	8
-1	ch7-mt	0	0	0	0	0	0	5	5
-1	ch7-small	0	40	0	25	25	332737	5	18
-0	ch7-compact	0	0	0	2	19	438796	5	25
-0	ch7-mt	0	0	0	0	0	0	5	4
-0	ch7-small	0	0	0	25	65	811864	5	58

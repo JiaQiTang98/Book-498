@@ -1,5 +1,5 @@
--- Optional after 7.20. Paste in the same client. Read the last three rows.
--- 7.20 后选做。在原客户端整段粘贴，比较最后三行。重复执行只显示各自最近一次。
+-- Optional after 7.13. Paste in the same client. Read the last three rows.
+-- 7.13 后选做。在原客户端整段粘贴，比较最后三行。重复执行只显示各自最近一次。
 SELECT * FROM day_small SETTINGS log_comment = 'proof-report' FORMAT Null;
 
 EXPLAIN ANALYZE indexes = 0, description = 0

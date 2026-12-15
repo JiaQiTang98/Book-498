@@ -138,7 +138,7 @@ def main():
     distinct = run.query(DISTINCT_LOAD, query_id=f"{prefix}-distinct", settings=DISTINCT_SETTINGS)
     save("distinct-result", distinct)
     if distinct.strip() != "3000000":
-        raise RuntimeError("7.5 should count exactly 3,000,000 distinct values")
+        raise RuntimeError("7.20 should count exactly 3,000,000 distinct values")
     save("remote-result", run.query(REMOTE_LOAD, query_id=f"{prefix}-remote"))
     save("sample-result", run.query(SAMPLE_LOAD, query_id=f"{prefix}-sample", settings=SAMPLING_SETTINGS))
     run.flush(*run.SERVICES)
@@ -151,7 +151,7 @@ def main():
         if len(run.tsv(lookup(name, role))) < minimum:
             raise RuntimeError(f"{name} did not contain enough example rows")
     samples = run.tsv((directory / "metrics.txt").read_text())
-    print("7.5 memory samples (bytes):", ", ".join(row["memory_B"] for row in samples))
+    print("7.20 memory samples (bytes):", ", ".join(row["memory_B"] for row in samples))
     cluster = run.tsv((directory / "cluster.txt").read_text())
     if len(cluster) != 3 or {row["host"] for row in cluster} != set(run.SERVICES) or sum(
         int(row["root"]) for row in cluster
@@ -161,7 +161,7 @@ def main():
     workers = {(row["host"], row["query_id"]) for row in cluster if row["root"] == "0"}
     processors = run.tsv(lookup("worker-processors", "remote"))
     if {(row["host"], row["query_id"]) for row in processors} != workers:
-        raise RuntimeError("7.7a did not match both SELECT IDs from 7.7. Check worker logs.")
+        raise RuntimeError("7.23 did not match both SELECT IDs from 7.22. Check worker logs.")
 
     for name, command in (("plan", "EXPLAIN PLAN indexes = 1"),
                           ("pipeline", "EXPLAIN PIPELINE"), ("analyze", "EXPLAIN ANALYZE")):
@@ -171,7 +171,7 @@ def main():
     types = {row["trace_type"] for row in run.tsv(lookup("samples", "sample"))}
     if types != {"CPU", "Real"}:
         raise RuntimeError("See samples.txt. Check sampling support or increase SAMPLE_LOAD "
-                           "and rerun. The daily lab can start independently at 7.14.")
+                           "and rerun. The daily lab can start independently at 7.1.")
     lookup("stacks", "sample")
 
     run.save(directory, "manifest.json", json.dumps({
@@ -180,7 +180,7 @@ def main():
         "distinct_settings": DISTINCT_SETTINGS, "sampling_settings": SAMPLING_SETTINGS,
     }, indent=2) + "\n")
     print(f"All example checks passed. Results: {directory}")
-    print("Use stacks.txt as input for the optional SVG in Listing 7.13.")
+    print("Use stacks.txt as input for the optional SVG in Listing 7.25.")
 
 
 if __name__ == "__main__":

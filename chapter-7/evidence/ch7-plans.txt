@@ -1,0 +1,116 @@
+Output: CounterID, count(), uniqExact(UserID)
+
+Sorting (Sorting for ORDER BY)
+│  Sort description: CounterID ASC
+└──Aggregating
+   │  Keys: CounterID
+   │  Aggregates: count(), uniqExact(UserID)
+   │  Skip merging: 0
+   └──ReadFromMergeTree (chapter7.native_hits)
+         Read type: Default
+         Parts: 1 | Granules: 7
+         Output: CounterID, UserID
+         Prewhere filter
+         Prewhere filter column:  EventDate = \'2013-07-15\'
+         Indexes:
+           PrimaryKey
+             Keys:
+               EventDate
+             Condition: (EventDate in [15901, 15901])
+             Parts: 1/1
+             Granules: 7/37
+             Search Algorithm: binary search
+           Ranges: 1
+Query summary:
+  Time:        3.87 ms (planning 703.29 us · execution 3.17 ms)
+  Read:        57.34 thousand rows, 917.50 KB (18.10 million rows/s., 289.57 MB/s.)
+  Peak memory: 2.26 MiB
+
+Output: CounterID, count(), uniqExact(UserID)
+
+Expression
+│  I/O: rows 1.00 thousand → 1.00 thousand · 20.00 KB → 20.00 KB
+│    time 1.58 us (0.0%) · parallelism 1.00/1
+└──Sorting
+   │  Sort description: CounterID ASC
+   │  I/O: rows 1.00 thousand → 1.00 thousand · 20.00 KB → 20.00 KB
+   │    Stage (sorting): time 18.67 us (0.6%) · parallelism 0.98/1
+   └──Expression
+      │  I/O: rows 1.00 thousand → 1.00 thousand · 20.00 KB → 20.00 KB
+      │    time 917.00 ns (0.0%) · parallelism 0.91/1
+      └──Aggregating
+         │  Keys: CounterID
+         │  Aggregates: count(), uniqExact(UserID)
+         │  Skip merging: 0
+         │  I/O: rows 50.00 thousand → 1.00 thousand (2.00%) · 600.00 KB → 20.00 KB
+         │    Stage (partial aggregation): time 1.43 ms (45.3%) · parallelism 1.00/1
+         │    Stage (final aggregation): time 57.21 us (1.8%) · parallelism 1.00/1
+         └──Expression
+            │  I/O: rows 50.00 thousand → 50.00 thousand · 600.00 KB → 600.00 KB
+            │    time 584.00 ns (0.0%) · parallelism 0.71/1
+            └──Expression
+               │  I/O: rows 50.00 thousand → 50.00 thousand · 600.00 KB → 600.00 KB
+               │    time 959.00 ns (0.0%) · parallelism 0.91/1
+               └──ReadFromMergeTree
+                     Read type: Default
+                     Parts: 1 | Granules: 7
+                     Output: CounterID, UserID
+                     Prewhere filter
+                     Prewhere filter column:  EventDate = \'2013-07-15\'
+                     I/O: rows 0 → 50.00 thousand · 0 B → 600.00 KB
+                       time 1.48 ms (46.7%) · parallelism 1.00/1
+(Expression)
+ExpressionTransform
+  (Sorting)
+  MergingSortedTransform 2 → 1
+    MergeSortingTransform × 2
+      LimitsCheckingTransform × 2
+        PartialSortingTransform × 2
+          (Expression)
+          ExpressionTransform × 2
+            (Aggregating)
+            Resize 2 → 2
+              AggregatingTransform × 2
+                (Expression)
+                ExpressionTransform × 2
+                  (Expression)
+                  ExpressionTransform × 2
+                    (ReadFromObjectStorage)
+                    ReadFromObjectStorage × 2 0 → 1
+Query summary:
+  Time:        16.47 ms (planning 4.71 ms · execution 11.76 ms)
+  Read:        100.00 thousand rows, 1.00 MB (8.50 million rows/s., 85.41 MB/s.)
+  Peak memory: 1.32 MiB
+
+Output: CounterID, count(), uniqExact(UserID)
+
+Expression
+│  I/O: rows 1.00 thousand → 1.00 thousand · 20.00 KB → 20.00 KB
+│    time 6.25 us (0.1%) · parallelism 0.99/1
+└──Sorting
+   │  Sort description: CounterID ASC
+   │  I/O: rows 1.00 thousand → 1.00 thousand · 20.00 KB → 20.00 KB
+   │    Stage (sorting): time 67.33 us (0.6%) · parallelism 1.08/2
+   │    Stage (merge sorted streams): time 29.42 us (0.3%) · parallelism 1.00/1
+   └──Expression
+      │  I/O: rows 1.00 thousand → 1.00 thousand · 20.00 KB → 20.00 KB
+      │    time 2.17 us (0.0%) · parallelism 0.90/2
+      └──Aggregating
+         │  Keys: CounterID
+         │  Aggregates: count(), uniqExact(UserID)
+         │  Skip merging: 0
+         │  I/O: rows 50.00 thousand → 1.00 thousand (2.00%) · 600.00 KB → 20.00 KB
+         │    Stage (partial aggregation): time 1.85 ms (15.8%) · parallelism 1.03/2
+         │    Stage (final aggregation): time 141.96 us (1.2%) · parallelism 1.57/2
+         └──Expression
+            │  I/O: rows 50.00 thousand → 50.00 thousand · 600.00 KB → 600.00 KB
+            │    time 17.67 us (0.2%) · parallelism 0.87/2
+            └──Expression
+               │  I/O: rows 50.00 thousand → 50.00 thousand · 800.00 KB → 600.00 KB
+               │    time 76.13 us (0.6%) · parallelism 1.01/2
+               └──ReadFromObjectStorage
+                     Output: EventDate, CounterID, UserID
+                     Prewhere filter
+                     Prewhere filter column:  EventDate = \'2013-07-15\'
+                     I/O: rows 0 → 50.00 thousand · 0 B → 800.00 KB
+                       time 11.04 ms (93.9%) · parallelism 1.79/2
